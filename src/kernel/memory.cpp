@@ -312,9 +312,7 @@ bool GuestAddressSpace::Initialize() {
   }
   mapping_base_ = views_.all_views[0];
 #elif REX_PLATFORM_LINUX
-  const size_t total_size =
-      static_cast<size_t>(kViewRanges[rex::CountOf(kViewRanges) - 1].virtual_address_end -
-                          kViewRanges[0].virtual_address_start + 1);
+  constexpr size_t total_size = 0x120000000ull;
   void* reserved_base = nullptr;
   // Probe aligned bases across 39-bit (32..38) and 48-bit (39..47) user VA space using
   // MAP_FIXED_NOREPLACE + MAP_NORESERVE so existing mappings are never clobbered.
@@ -495,6 +493,9 @@ static const struct {
         0x0000000100000000ull,
     },
 };
+static_assert(kViewRanges[rex::CountOf(kViewRanges) - 1].virtual_address_end -
+                      kViewRanges[0].virtual_address_start + 1 ==
+                  0x120000000ull);
 #if REX_PLATFORM_MAC
 int GuestAddressSpace::MapViewsMac() {
   REX_ASSERT(rex::CountOf(kViewRanges) == rex::CountOf(views_.all_views));
