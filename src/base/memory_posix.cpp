@@ -52,6 +52,7 @@ static_assert(sizeof(off_t) == 8);
 #if REX_PLATFORM_ANDROID
 #include <string.h>
 
+#include <android/api-level.h>
 #include <dlfcn.h>
 #include <sys/ioctl.h>
 
@@ -92,7 +93,7 @@ static void* libandroid_;
 static int (*android_ASharedMemory_create_)(const char* name, size_t size);
 
 void AndroidInitialize() {
-  if (rex::GetAndroidAPILevel() >= 26) {
+  if (android_get_device_api_level() >= 26) {
     libandroid_ = dlopen("libandroid.so", RTLD_NOW);
     REX_ASSERT(libandroid_ != nullptr);
     if (libandroid_) {
@@ -338,6 +339,7 @@ bool QueryProtect(void* base_address, size_t& length, PageAccess& access_out) {
 FileMappingHandle CreateFileMappingHandle(const std::filesystem::path& path, size_t length,
                                           PageAccess access, [[maybe_unused]] bool commit) {
 #if REX_PLATFORM_ANDROID
+  (void)access;
   if (android_ASharedMemory_create_) {
     int sharedmem_fd = android_ASharedMemory_create_(path.c_str(), length);
     return sharedmem_fd >= 0 ? sharedmem_fd : kFileMappingHandleInvalid;
@@ -423,7 +425,9 @@ void RemoveStaleFileMappings([[maybe_unused]] std::string_view prefix) {
 
 void CloseFileMappingHandle(FileMappingHandle handle, const std::filesystem::path& path) {
   close(handle);
-#if !REX_PLATFORM_ANDROID
+#if REX_PLATFORM_ANDROID
+  (void)path;
+#else
   auto full_path = BuildSHMName(path);
   shm_unlink(full_path.c_str());
 #endif

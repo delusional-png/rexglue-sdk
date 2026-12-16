@@ -11,6 +11,11 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#if defined(__ANDROID__) && __ANDROID_API__ < 30
+#include <linux/fs.h>
+#include <sys/syscall.h>
+#endif
+
 #include <rex/chrono.h>
 #include <rex/platform.h>
 #include <rex/filesystem/file_system_error.h>
@@ -55,7 +60,12 @@ int MoveReplace(const std::filesystem::path& from, const std::filesystem::path& 
 
 int MoveNoReplace(const std::filesystem::path& from, const std::filesystem::path& to) {
 #if defined(__linux__)
+#if defined(__ANDROID__) && __ANDROID_API__ < 30
+  if (syscall(__NR_renameat2, AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), RENAME_NOREPLACE) ==
+      0) {
+#else
   if (renameat2(AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), RENAME_NOREPLACE) == 0) {
+#endif
     return 0;
   }
   if (!NoNativeExclusiveMove(errno)) {
