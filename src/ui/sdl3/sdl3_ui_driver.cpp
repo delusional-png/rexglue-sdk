@@ -776,6 +776,12 @@ Result<NativeWindow> SDL3UIDriver::GetNativeWindow() const {
 #endif
     return result;
   }
+  if (void* android_window =
+          SDL_GetPointerProperty(props, SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr)) {
+    result.type = NativeWindow::Type::kAndroid;
+    result.window = android_window;
+    return result;
+  }
   if (void* surface =
           SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, nullptr)) {
     result.type = NativeWindow::Type::kWayland;

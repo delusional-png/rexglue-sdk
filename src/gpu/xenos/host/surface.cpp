@@ -16,6 +16,8 @@ Surface::TypeIndex NativeSurface::GetType() const {
       return kTypeIndexWaylandSurface;
     case NativeWindow::Type::kX11:
       return kTypeIndexXCBWindow;
+    case NativeWindow::Type::kAndroid:
+      return kTypeIndexAndroidSurface;
     case NativeWindow::Type::kCocoa:
       return kTypeIndexCAMetalLayer;
     default:

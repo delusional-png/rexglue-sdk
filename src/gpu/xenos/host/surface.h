@@ -36,6 +36,7 @@ class Surface : public rex::NonCopyable {
     kTypeIndexXCBWindow,
     kTypeIndexWin32HWND,
     kTypeIndexCAMetalLayer, /**< Presented via MoltenVK with VK_EXT_metal_surface. */
+    kTypeIndexAndroidSurface, /**< ANativeWindow presented with VK_KHR_android_surface. */
   };
   /** Bit mask of `TypeIndex` values, 1 bit per surface type. */
   using TypeFlags = u32;
@@ -44,6 +45,7 @@ class Surface : public rex::NonCopyable {
     kTypeFlagXCBWindow = static_cast<TypeFlags>(1) << kTypeIndexXCBWindow,
     kTypeFlagWin32HWND = static_cast<TypeFlags>(1) << kTypeIndexWin32HWND,
     kTypeFlagCAMetalLayer = static_cast<TypeFlags>(1) << kTypeIndexCAMetalLayer,
+    kTypeFlagAndroidSurface = static_cast<TypeFlags>(1) << kTypeIndexAndroidSurface,
   };
 
   virtual ~Surface() = default;
@@ -103,6 +105,9 @@ class NativeSurface final : public Surface {
   }
 
   void* GetHWND() const { return window_.window; }
+
+  /** Returns the ANativeWindow pointer on Android. */
+  void* GetANativeWindow() const { return window_.window; }
 
   /** Returns the module instance of the process, null elsewhere. */
   void* GetHINSTANCE() const;

@@ -16,7 +16,12 @@ target_include_directories(
 )
 rexglue_add_version_resource(rexgpu DESCRIPTION "ReXGlue graphics")
 
-if (NOT WIN32 AND NOT APPLE)
+if (ANDROID)
+  # Android has no X11 or Wayland. Presentation goes through ANativeWindow and
+  # VK_KHR_android_surface, whose entry points come from libandroid.
+  target_compile_definitions(rexgpu PRIVATE VK_USE_PLATFORM_ANDROID_KHR)
+  target_link_libraries(rexgpu ${REX_GPU_SCOPE} android log)
+elseif (NOT WIN32 AND NOT APPLE)
   find_package(PkgConfig REQUIRED)
   pkg_check_modules(X11_XCB REQUIRED x11-xcb)
   pkg_check_modules(WAYLAND REQUIRED wayland-client)
