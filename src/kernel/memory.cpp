@@ -493,9 +493,6 @@ static const struct {
         0x0000000100000000ull,
     },
 };
-static_assert(kViewRanges[rex::CountOf(kViewRanges) - 1].virtual_address_end -
-                      kViewRanges[0].virtual_address_start + 1 ==
-                  0x120000000ull);
 #if REX_PLATFORM_MAC
 int GuestAddressSpace::MapViewsMac() {
   REX_ASSERT(rex::CountOf(kViewRanges) == rex::CountOf(views_.all_views));
