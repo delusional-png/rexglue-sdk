@@ -25,6 +25,8 @@
 
 #if REX_PLATFORM_MAC
 #include "vulkan_moltenvk.h"
+#elif REX_PLATFORM_ANDROID
+#include <dlfcn.h>
 #endif
 
 namespace rex {
@@ -70,6 +72,21 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
       REXUI_ERROR("* tried {}", attempted_loader_path);
     }
     return nullptr;
+  }
+#elif REX_PLATFORM_ANDROID
+  if (auto opener = rex::platform::GetVulkanLoaderOpener()) {
+    if (void* custom_handle = opener(RTLD_NOW)) {
+      loader_loaded = vulkan_instance->loader_.Adopt(custom_handle);
+      if (loader_loaded) {
+        REXUI_INFO("Loaded Vulkan runtime via host loader hook");
+      }
+    }
+  }
+  if (!loader_loaded) {
+    loader_loaded = vulkan_instance->loader_.Load(kVulkanLoader);
+  }
+  if (!loader_loaded) {
+    REXUI_FAIL(nullptr, "Failed to load {}", kVulkanLoader);
   }
 #else
   loader_loaded = vulkan_instance->loader_.Load(kVulkanLoader);

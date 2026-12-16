@@ -5,6 +5,9 @@ static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC, "This file is POSIX-only")
 
 #include <dlfcn.h>
 
+#if REX_PLATFORM_ANDROID
+#include <atomic>
+#endif
 #include <string>
 
 namespace rex::platform {
@@ -53,6 +56,17 @@ bool DynamicLibrary::Attach(const std::filesystem::path& path) {
   return true;
 }
 
+bool DynamicLibrary::Adopt(void* handle) {
+  Close();
+  if (!handle) {
+    last_error_ = "null library handle";
+    return false;
+  }
+  handle_ = handle;
+  last_error_.clear();
+  return true;
+}
+
 void DynamicLibrary::Close() {
   if (handle_) {
     dlclose(handle_);
@@ -65,5 +79,19 @@ void* DynamicLibrary::GetRawSymbol(const char* name) const {
     return nullptr;
   return dlsym(handle_, name);
 }
+
+#if REX_PLATFORM_ANDROID
+namespace {
+std::atomic<VulkanLoaderOpener> g_vulkan_loader_opener{nullptr};
+}  // namespace
+
+void SetVulkanLoaderOpener(VulkanLoaderOpener opener) {
+  g_vulkan_loader_opener.store(opener, std::memory_order_release);
+}
+
+VulkanLoaderOpener GetVulkanLoaderOpener() {
+  return g_vulkan_loader_opener.load(std::memory_order_acquire);
+}
+#endif
 
 }  // namespace rex::platform

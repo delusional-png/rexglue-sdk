@@ -57,6 +57,9 @@ class REX_API DynamicLibrary : public rex::MoveOnly {
    */
   bool Attach(const std::filesystem::path& path);
 
+  /** Adopts an already-opened native library handle (for example from dlopen). */
+  bool Adopt(void* handle);
+
   /** Closes the library. Safe when nothing is loaded. */
   void Close();
 
@@ -85,6 +88,16 @@ class REX_API DynamicLibrary : public rex::MoveOnly {
   void* handle_ = nullptr;
   std::string last_error_;
 };
+
+#if REX_PLATFORM_ANDROID
+using VulkanLoaderOpener = void* (*)(int dlopen_flags);
+
+/** Sets an optional host callback to open libvulkan.so (e.g. via libadrenotools). */
+REX_API void SetVulkanLoaderOpener(VulkanLoaderOpener opener);
+
+/** Returns the registered Android Vulkan loader opener, or null. */
+REX_API VulkanLoaderOpener GetVulkanLoaderOpener();
+#endif
 
 #if REX_PLATFORM_WIN32
 /**
