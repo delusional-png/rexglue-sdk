@@ -19,6 +19,7 @@
 #include <functional>
 #include <charconv>
 #include <format>
+#include <mutex>
 #include <random>
 #include <string>
 #include <string_view>
@@ -55,6 +56,7 @@ static_assert(sizeof(off_t) == 8);
 #include <android/api-level.h>
 #include <dlfcn.h>
 #include <sys/ioctl.h>
+#include <sys/syscall.h>
 
 #include <linux/ashmem.h>
 
@@ -88,28 +90,44 @@ static std::string BuildSHMName(const std::filesystem::path& path) {
 #endif
 
 #if REX_PLATFORM_ANDROID
+static std::mutex g_android_init_mutex;
+static bool g_android_initialized = false;
 static void* libandroid_;
 // Android API 26 and later.
 static int (*android_ASharedMemory_create_)(const char* name, size_t size);
 
 void AndroidInitialize() {
+  std::lock_guard<std::mutex> lock(g_android_init_mutex);
+  if (g_android_initialized) {
+    return;
+  }
+  g_android_initialized = true;
   if (android_get_device_api_level() >= 26) {
+    dlerror();
     libandroid_ = dlopen("libandroid.so", RTLD_NOW);
-    REX_ASSERT(libandroid_ != nullptr);
-    if (libandroid_) {
-      android_ASharedMemory_create_ = reinterpret_cast<decltype(android_ASharedMemory_create_)>(
-          dlsym(libandroid_, "ASharedMemory_create"));
-      REX_ASSERT(android_ASharedMemory_create_ != nullptr);
+    if (!libandroid_) {
+      const char* err = dlerror();
+      REXSYS_WARN("dlopen(libandroid.so) failed: {}", err ? err : "unknown error");
+      return;
+    }
+    dlerror();
+    android_ASharedMemory_create_ = reinterpret_cast<decltype(android_ASharedMemory_create_)>(
+        dlsym(libandroid_, "ASharedMemory_create"));
+    if (!android_ASharedMemory_create_) {
+      const char* err = dlerror();
+      REXSYS_WARN("dlsym(ASharedMemory_create) failed: {}", err ? err : "unknown error");
     }
   }
 }
 
 void AndroidShutdown() {
+  std::lock_guard<std::mutex> lock(g_android_init_mutex);
   android_ASharedMemory_create_ = nullptr;
   if (libandroid_) {
     dlclose(libandroid_);
     libandroid_ = nullptr;
   }
+  g_android_initialized = false;
 }
 #endif
 
@@ -202,6 +220,11 @@ void* AllocFixed(void* base_address, size_t length, AllocationType allocation_ty
 #endif
 
   int flags = MAP_PRIVATE | MAP_ANONYMOUS;
+#if defined(MAP_NORESERVE)
+  if (allocation_type == AllocationType::kReserve) {
+    flags |= MAP_NORESERVE;
+  }
+#endif
 #if REX_PLATFORM_MAC
   if (access == PageAccess::kExecuteReadWrite || access == PageAccess::kExecuteReadOnly) {
     flags |= MAP_JIT;
@@ -340,20 +363,60 @@ FileMappingHandle CreateFileMappingHandle(const std::filesystem::path& path, siz
                                           PageAccess access, [[maybe_unused]] bool commit) {
 #if REX_PLATFORM_ANDROID
   (void)access;
+  AndroidInitialize();
+
   if (android_ASharedMemory_create_) {
+    errno = 0;
     int sharedmem_fd = android_ASharedMemory_create_(path.c_str(), length);
-    return sharedmem_fd >= 0 ? sharedmem_fd : kFileMappingHandleInvalid;
+    if (sharedmem_fd >= 0) {
+      return sharedmem_fd;
+    }
+    const int err = errno;
+    REXSYS_WARN("ASharedMemory_create({}, 0x{:X}) failed: {} ({})", path.string(), length,
+                std::strerror(err), err);
   }
 
+#if defined(__NR_memfd_create)
+  {
+    // MFD_CLOEXEC == 0x0001U; defined directly so API < 30 NDK builds compile and work at runtime.
+    constexpr unsigned int kMfdCloexec = 0x0001U;
+    std::string memfd_name = path.filename().string();
+    if (memfd_name.empty()) {
+      memfd_name = "rex_mem";
+    }
+    errno = 0;
+    int memfd = static_cast<int>(syscall(__NR_memfd_create, memfd_name.c_str(), kMfdCloexec));
+    if (memfd >= 0) {
+      if (ftruncate(memfd, static_cast<off_t>(length)) == 0) {
+        return memfd;
+      }
+      const int err = errno;
+      REXSYS_ERROR("ftruncate(memfd, 0x{:X}) failed: {} ({})", length, std::strerror(err), err);
+      close(memfd);
+    } else {
+      const int err = errno;
+      REXSYS_WARN("memfd_create({}, 0x{:X}) failed: {} ({})", memfd_name, length,
+                  std::strerror(err), err);
+    }
+  }
+#endif
+
   // /dev/ashmem replaces ASharedMemory below API 26 and is disabled for apps targeting API 29.
+  errno = 0;
   int ashmem_fd = open("/" ASHMEM_NAME_DEF, O_RDWR);
   if (ashmem_fd < 0) {
+    const int err = errno;
+    REXSYS_ERROR("CreateFileMappingHandle: open(/{}) failed for size 0x{:X}: {} ({})",
+                 ASHMEM_NAME_DEF, length, std::strerror(err), err);
     return kFileMappingHandleInvalid;
   }
   char ashmem_name[ASHMEM_NAME_LEN];
   strlcpy(ashmem_name, path.c_str(), rex::CountOf(ashmem_name));
   if (ioctl(ashmem_fd, ASHMEM_SET_NAME, ashmem_name) < 0 ||
       ioctl(ashmem_fd, ASHMEM_SET_SIZE, length) < 0) {
+    const int err = errno;
+    REXSYS_ERROR("CreateFileMappingHandle: ashmem ioctl failed for size 0x{:X}: {} ({})", length,
+                 std::strerror(err), err);
     close(ashmem_fd);
     return kFileMappingHandleInvalid;
   }
@@ -448,12 +511,18 @@ void* MapFileView(FileMappingHandle handle, void* base_address, size_t length, P
   }
 
   const int prot = ToPosixProtectFlags(access);
+  errno = 0;
   void* result = mmap(base_address, length, prot, flags, handle, static_cast<off_t>(file_offset));
   if (result == MAP_FAILED) {
+    const int err = errno;
+    REXSYS_ERROR("MapFileView({}, 0x{:X}, offset=0x{:X}) mmap failed: {} ({})", base_address,
+                 length, file_offset, std::strerror(err), err);
     return nullptr;
   }
 
   if (base_address && result != base_address) {
+    REXSYS_ERROR("MapFileView({}, 0x{:X}, offset=0x{:X}) returned unexpected address {}",
+                 base_address, length, file_offset, result);
     munmap(result, length);
     return nullptr;
   }

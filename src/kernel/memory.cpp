@@ -13,6 +13,7 @@
 #include <array>
 #include <atomic>
 #include <bit>
+#include <cerrno>
 #include <cstring>
 #include <optional>
 #include <span>
@@ -292,10 +293,13 @@ bool GuestAddressSpace::Initialize() {
   const size_t mapping_size =
       rex::RoundUpNonZero(static_cast<size_t>(0x120000000ull) + system_allocation_granularity_,
                           static_cast<size_t>(system_allocation_granularity_));
+  errno = 0;
   mapping_ = rex::memory::CreateFileMappingHandle(file_name_, mapping_size,
                                                   rex::memory::PageAccess::kReadWrite, false);
   if (mapping_ == rex::memory::kFileMappingHandleInvalid) {
-    REXSYS_ERROR("Unable to reserve the 4gb guest address space.");
+    const int err = errno;
+    REXSYS_ERROR("Unable to reserve the 4gb guest address space (size=0x{:X}): {} ({}).",
+                 mapping_size, std::strerror(err), err);
     REX_ASSERT_ALWAYS();
     return false;
   }
@@ -307,6 +311,45 @@ bool GuestAddressSpace::Initialize() {
     return false;
   }
   mapping_base_ = views_.all_views[0];
+#elif REX_PLATFORM_LINUX
+  const size_t total_size =
+      static_cast<size_t>(kViewRanges[rex::CountOf(kViewRanges) - 1].virtual_address_end -
+                          kViewRanges[0].virtual_address_start + 1);
+  void* reserved_base = nullptr;
+  // Probe aligned bases across 39-bit (32..38) and 48-bit (39..47) user VA space using
+  // MAP_FIXED_NOREPLACE + MAP_NORESERVE so existing mappings are never clobbered.
+  for (size_t n = 32; n < 48; n++) {
+    auto candidate = std::bit_cast<void*>(uintptr_t{1} << n);
+    reserved_base = rex::memory::AllocFixed(
+        candidate, total_size, rex::memory::AllocationType::kReserve,
+        rex::memory::PageAccess::kNoAccess);
+    if (reserved_base) {
+      break;
+    }
+  }
+  if (!reserved_base) {
+    // Fallback for fragmented 39-bit VA spaces (e.g. Android): let the kernel choose any free block.
+    errno = 0;
+    reserved_base = rex::memory::AllocFixed(
+        nullptr, total_size, rex::memory::AllocationType::kReserve,
+        rex::memory::PageAccess::kNoAccess);
+  }
+  if (!reserved_base) {
+    const int err = errno;
+    REXSYS_ERROR(
+        "Unable to reserve 0x{:X} bytes in the 64bit address space: {} ({}).",
+        total_size, std::strerror(err), err);
+    REX_ASSERT_ALWAYS();
+    return false;
+  }
+  if (MapViews(reinterpret_cast<u8*>(reserved_base))) {
+    rex::memory::DeallocFixed(reserved_base, total_size, rex::memory::DeallocationType::kRelease);
+    REXSYS_ERROR("Unable to map guest address space views at 0x{:016X}.",
+                 reinterpret_cast<uintptr_t>(reserved_base));
+    REX_ASSERT_ALWAYS();
+    return false;
+  }
+  mapping_base_ = reinterpret_cast<u8*>(reserved_base);
 #else
   mapping_base_ = 0;
   for (size_t n = 32; n < 64; n++) {
@@ -516,6 +559,7 @@ void GuestAddressSpace::UnmapViews() {
     if (views_.all_views[n]) {
       size_t length = kViewRanges[n].virtual_address_end - kViewRanges[n].virtual_address_start + 1;
       rex::memory::UnmapFileView(mapping_, views_.all_views[n], length);
+      views_.all_views[n] = nullptr;
     }
   }
 }
