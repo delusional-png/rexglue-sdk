@@ -62,6 +62,7 @@ static_assert(sizeof(off_t) == 8);
 namespace rex {
 namespace memory {
 
+#if !REX_PLATFORM_ANDROID
 /** Builds a shm_open name from a path, hashing long names on macOS (31 character limit). */
 static std::string BuildSHMName(const std::filesystem::path& path) {
   std::string name = path.string();
@@ -83,6 +84,7 @@ static std::string BuildSHMName(const std::filesystem::path& path) {
 #endif
   return name;
 }
+#endif
 
 #if REX_PLATFORM_ANDROID
 static void* libandroid_;

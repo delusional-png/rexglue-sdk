@@ -20,7 +20,11 @@
 #include <cstring>
 #include <format>
 
+#if REX_PLATFORM_ANDROID
+#include <unwind.h>
+#else
 #include <execinfo.h>
+#endif
 #include <pthread.h>
 #include <signal.h>
 #include <sys/mman.h>
@@ -357,15 +361,39 @@ std::string_view DescribeCode(u64 address, std::span<char> out) {
 
 void LogBacktrace() {
   void* frames[kBacktraceFrames] = {};
+#if REX_PLATFORM_ANDROID
+  struct UnwindState {
+    void** current;
+    void** end;
+  };
+  UnwindState state{frames, frames + kBacktraceFrames};
+  _Unwind_Backtrace(
+      [](struct _Unwind_Context* context, void* arg) -> _Unwind_Reason_Code {
+        auto* s = static_cast<UnwindState*>(arg);
+        const uintptr_t pc = _Unwind_GetIP(context);
+        if (pc != 0) {
+          if (s->current == s->end) {
+            return _URC_END_OF_STACK;
+          }
+          *s->current++ = reinterpret_cast<void*>(pc);
+        }
+        return _URC_NO_REASON;
+      },
+      &state);
+  const int count = static_cast<int>(state.current - frames);
+#else
   const int count = backtrace(frames, kBacktraceFrames);
+#endif
   for (int i = 0; i < count; ++i) {
     WriteBacktraceFrame(static_cast<u32>(i), reinterpret_cast<u64>(frames[i]));
   }
 }
 
 [[nodiscard]] Result<void> InstallPlatform() {
+#if !REX_PLATFORM_ANDROID
   void* primed = nullptr;
   backtrace(&primed, 1);
+#endif
   for (size_t i = 0; i < kReporterSignals.size(); ++i) {
     struct sigaction current{};
     if (sigaction(kReporterSignals[i], nullptr, &current) != 0) {

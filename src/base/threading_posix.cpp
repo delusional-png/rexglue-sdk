@@ -451,7 +451,7 @@ class WaitRegistration : public NonCopyable {
 class PosixConditionBase {
  public:
   PosixConditionBase() {
-#if REX_PLATFORM_LINUX
+#if REX_PLATFORM_GNU_LINUX
     pthread_mutexattr_t attr;
     if (pthread_mutexattr_init(&attr) == 0) {
       if (pthread_mutexattr_setrobust(&attr, PTHREAD_MUTEX_ROBUST) == 0) {
@@ -682,7 +682,7 @@ class PosixConditionBase {
 
  private:
   bool Lock() {
-#if REX_PLATFORM_LINUX
+#if REX_PLATFORM_GNU_LINUX
     auto native_mutex = static_cast<pthread_mutex_t*>(mutex_.native_handle());
     const int result = pthread_mutex_lock(native_mutex);
     if (result == EOWNERDEAD) {
